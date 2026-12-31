@@ -219,6 +219,8 @@ class Engine(object):
         self.touch_sock = None
         self.touch_down = False
         self.input_ready = False
+        self.tls_ok = False
+        self.last_idr_req = 0.0
         self.video_seen = False
         self.sessions = {}
         self.times = None
@@ -508,6 +510,7 @@ class Engine(object):
         self._prep_tmp()
         self.session_active = True
         self.input_ready = False
+        self.tls_ok = False
         self.video_seen = False
         self.sessions = {}
         self.mic_open = False
@@ -662,6 +665,15 @@ class Engine(object):
             self.last_night = nm
             self._send_aa(W.CH_SENSOR, W.SENSOR_EVENT, W.enc_sensor_night_mode(nm))
 
+    def _request_idr(self, now):
+        # Android Auto restarts its video with an IDR when projection loses focus and gets it back.
+        if not self.tls_ok or now - self.last_idr_req < 2.0:
+            return
+        self.last_idr_req = now
+        self.log('asking the phone for a new IDR')
+        self._send_aa(W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(2, True))
+        self._send_aa(W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(1, False))
+
     def _on_stream_line(self, line):
         if line == 'VIDEO':
             if not self.video_seen:
@@ -684,6 +696,11 @@ class Engine(object):
             self.log('stream: %s' % line)
             # AUTH_COMPLETE travels in the clear (docs/14 section 4.1, aa_session.py).
             self._send_aa(W.CH_CONTROL, W.AUTH_COMPLETE, W.enc_auth_complete(0), plain=True)
+            self.tls_ok = True
+            return
+        if line.startswith('NEED_IDR'):
+            self.log('stream: %s' % line)
+            self._request_idr(time.time())
             return
         if line.startswith('USB ') or line.startswith('ERR ') or line.startswith('IDR '):
             self.log('stream: %s' % line)
@@ -943,7 +960,9 @@ class Engine(object):
                         self._on_stream_line(ln)
                     if self.session_active:
                         self._stop_session('ended', 'Android Auto transport exited.')
-                elif now - self.last_ping >= PING_S:
+                # Nothing encrypted may go out before AUTH_COMPLETE: the phone drops it
+                # and every later record then fails to decrypt (BAD_RECORD_MAC).
+                elif self.tls_ok and now - self.last_ping >= PING_S:
                     self.last_ping = now
                     self._send_aa(W.CH_CONTROL, W.PING_REQUEST, W.enc_ping_request(mono_us()))
                 if self.share_link is not None and os.environ.get('G80_KEYS') == '1' and self.cfg.get('VOICE_BTN'):

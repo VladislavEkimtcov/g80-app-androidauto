@@ -75,6 +75,7 @@
 #define F_CONTROL 4
 #define F_ENC     8
 #define MAX_FRAME 0x4000u
+#define VQ_SLACK  60   /* room above --max-queue; the phone's unacked window (~12) paces it */
 #define MAX_MSG   (4u << 20)
 #define MAX_CH    16
 
@@ -438,6 +439,7 @@ typedef struct {
     size_t len;
     int is_idr;
     int is_cfg;
+    int gen;                          /* video stream (AV_START) the frame belongs to */
 } vitem_t;
 
 typedef struct {
@@ -482,6 +484,9 @@ typedef struct {
     buf_t tls_in;
     buf_t tls_out;
     int tls_up;
+    int vq_gen;                       /* bumped on every video AV_START (vq_mu) */
+    int acks_owed;                    /* video frames written or dropped, not yet acked (vq_mu) */
+    int auth_sent;                    /* AUTH_COMPLETE went out (cmd reader only) */
 
     /* transport write mutex */
     pthread_mutex_t tx_mu;
@@ -1017,7 +1022,9 @@ static int run_handshake(app_t *a)
 }
 
 /* ------------------------------------------------------------------ video queue + FIFO writer */
-static void vq_drop_non_idr_locked(app_t *a)
+static void send_av_ack(app_t *a, uint8_t ch);
+
+static void vq_drop_non_idr_locked(app_t *a, const char *why)
 {
     int i;
     for (i = 0; i < a->vq_len; i++) {
@@ -1026,8 +1033,12 @@ static void vq_drop_non_idr_locked(app_t *a)
         a->vq[idx].data = NULL;
     }
     a->video_dropped += (uint64_t)a->vq_len;
+    for (i = 0; i < a->vq_len; i++)
+        a->acks_owed += (a->vq[(a->vq_rd + i) % a->vq_cap].gen == a->vq_gen);
     a->vq_rd = a->vq_wr = a->vq_len = 0;
     a->vq_wait_idr = 1;
+    /* The phone sends no IDR on its own; the engine has to ask for one. */
+    say("NEED_IDR %s", why);
 }
 
 static void video_push(app_t *a, const uint8_t *data, size_t len, int is_ts)
@@ -1064,24 +1075,28 @@ static void video_push(app_t *a, const uint8_t *data, size_t len, int is_ts)
     }
 
     if (!a->fifo_path) {
+        a->acks_owed++;
         pthread_mutex_unlock(&a->vq_mu);
         return;
     }
 
     if (g_usr1) {
         g_usr1 = 0;
-        vq_drop_non_idr_locked(a);
+        vq_drop_non_idr_locked(a, "restart");
     }
 
     if (!has_idr && has_slice && a->vq_wait_idr) {
         a->video_dropped++;
+        a->acks_owed++;
         pthread_mutex_unlock(&a->vq_mu);
         return;
     }
 
     /* Drop queued P-frames when full (keeping SPS/PPS cache). */
-    if (has_slice && !has_idr && a->vq_len >= a->max_queue) {
-        vq_drop_non_idr_locked(a);
+    if (has_slice && !has_idr && a->vq_len >= a->max_queue + VQ_SLACK) {
+        a->video_dropped++;
+        a->acks_owed++;
+        vq_drop_non_idr_locked(a, "full");
         pthread_mutex_unlock(&a->vq_mu);
         return;
     }
@@ -1091,6 +1106,7 @@ static void video_push(app_t *a, const uint8_t *data, size_t len, int is_ts)
         size_t pre = (!has_sps_pps && a->sps_pps.len > 0) ? a->sps_pps.len : 0;
         copy = (uint8_t *)malloc(pre + clen);
         if (!copy) {
+            a->acks_owed++;
             pthread_mutex_unlock(&a->vq_mu);
             return;
         }
@@ -1104,6 +1120,7 @@ static void video_push(app_t *a, const uint8_t *data, size_t len, int is_ts)
     } else {
         copy = (uint8_t *)malloc(clen);
         if (!copy) {
+            a->acks_owed++;
             pthread_mutex_unlock(&a->vq_mu);
             return;
         }
@@ -1117,15 +1134,30 @@ static void video_push(app_t *a, const uint8_t *data, size_t len, int is_ts)
         a->vq_rd = (a->vq_rd + 1) % a->vq_cap;
         a->vq_len--;
         a->video_dropped++;
+        a->acks_owed++;
     }
     a->vq[a->vq_wr].data = copy;
     a->vq[a->vq_wr].len = clen;
     a->vq[a->vq_wr].is_idr = has_idr;
+    a->vq[a->vq_wr].gen = a->vq_gen;
     a->vq[a->vq_wr].is_cfg = (!has_idr && !has_slice && has_sps_pps);
     a->vq_wr = (a->vq_wr + 1) % a->vq_cap;
     a->vq_len++;
     pthread_cond_signal(&a->vq_cv);
     pthread_mutex_unlock(&a->vq_mu);
+}
+
+/* The phone keeps at most max_unacked frames in flight. Acking a frame only once it has left the
+ * queue makes a slow decoder slow the phone down instead of overflowing the queue. */
+static void send_owed_acks(app_t *a)
+{
+    int n;
+    pthread_mutex_lock(&a->vq_mu);
+    n = a->acks_owed;
+    a->acks_owed = 0;
+    pthread_mutex_unlock(&a->vq_mu);
+    while (n-- > 0)
+        send_av_ack(a, CH_VIDEO);
 }
 
 static int write_fifo_all(app_t *a, int fd, const uint8_t *p, size_t n)
@@ -1196,7 +1228,7 @@ static void *video_writer_thr(void *arg)
         }
         if (g_usr1) {
             g_usr1 = 0;
-            vq_drop_non_idr_locked(a);
+            vq_drop_non_idr_locked(a, "restart");
         }
         if (a->vq_len == 0) {
             pthread_mutex_unlock(&a->vq_mu);
@@ -1214,12 +1246,14 @@ static void *video_writer_thr(void *arg)
 
         pthread_mutex_lock(&a->vq_mu);
         a->write_start_t = 0.0;
+        a->acks_owed += (it.gen == a->vq_gen);
         if (wr == -1) {
             close(fd);
             fd = -1;
-            vq_drop_non_idr_locked(a);
+            vq_drop_non_idr_locked(a, "decoder gone");
         }
         pthread_mutex_unlock(&a->vq_mu);
+        send_owed_acks(a);
     }
     if (fd >= 0)
         close(fd);
@@ -1366,7 +1400,14 @@ static void *cmd_reader_thr(void *arg)
                         unsigned mid = (unsigned)strtoul(sp2, NULL, 10);
                         uint8_t *body = NULL;
                         size_t blen = 0;
-                        if (b64_decode(sp3, &body, &blen) == 0) {
+                        if (!is_plain && !a->auth_sent) {
+                            /* The phone drops an encrypted record that arrives before
+                             * AUTH_COMPLETE, so its record counter falls behind ours and
+                             * the next one fails with BAD_RECORD_MAC. Never send it. */
+                            say("ERR early_send ch=%u mid=%u dropped", ch, mid);
+                        } else if (b64_decode(sp3, &body, &blen) == 0) {
+                            if (is_plain)
+                                a->auth_sent = 1;
                             int sr = send_msg(a, (uint8_t)ch, (uint16_t)mid, body, blen,
                                               (flags & F_CONTROL) != 0, is_plain);
                             free(body);
@@ -1584,7 +1625,7 @@ int main(int argc, char **argv)
     signal(SIGINT, on_sigterm);
     signal(SIGUSR1, on_sigusr1);
 
-    a.vq_cap = a.max_queue + 8;
+    a.vq_cap = a.max_queue + VQ_SLACK + 8;
     a.vq = (vitem_t *)calloc((size_t)a.vq_cap, sizeof(vitem_t));
     if (!a.vq) {
         say("ERR oom");
@@ -1639,6 +1680,7 @@ int main(int argc, char **argv)
         uint8_t ch = 0, flags = 0;
         uint8_t *data = NULL;
         size_t dlen = 0;
+        send_owed_acks(&a);
         int r = recv_msg(&a, 200, &ch, &flags, &data, &dlen);
         if (r == 0)
             continue;
@@ -1661,7 +1703,7 @@ int main(int argc, char **argv)
                 video_push(&a, body + 8, blen - 8, 1);
             else if (mid == AV_MEDIA)
                 video_push(&a, body, blen, 0);
-            send_av_ack(&a, ch);
+            send_owed_acks(&a);
             free(data);
             continue;
         }
@@ -1686,6 +1728,13 @@ int main(int argc, char **argv)
             pthread_mutex_lock(&a.sess_mu);
             a.av_session[ch] = sid;
             pthread_mutex_unlock(&a.sess_mu);
+            if (ch == CH_VIDEO) {
+                /* Acks for the previous stream would widen the new stream's window. */
+                pthread_mutex_lock(&a.vq_mu);
+                a.vq_gen++;
+                a.acks_owed = 0;
+                pthread_mutex_unlock(&a.vq_mu);
+            }
         }
 
         /* Forward control / setup / input / sensor / nav / media_info / bluetooth to Python. */

@@ -123,6 +123,21 @@ class TestProto(unittest.TestCase):
         self.assertIsNotNone(P.SCREEN['replug'][3])
         self.assertIsNotNone(P.SCREEN['error'][3])
 
+    def test_need_idr_cycles_video_focus(self):
+        eng = object.__new__(aa_engine.Engine)
+        sent = []
+        eng._send_aa = lambda ch, mid, body=b'', **kw: sent.append((ch, mid, body))
+        eng.log = lambda *a: None
+        eng.tls_ok, eng.last_idr_req = False, 0.0
+        eng._request_idr(100.0)
+        self.assertEqual(sent, [])
+        eng.tls_ok = True
+        eng._request_idr(100.0)
+        eng._request_idr(101.0)   # rate limited
+        self.assertEqual(sent, [
+            (W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(2, True)),
+            (W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(1, False))])
+
     def test_engine_voice_hud_music_dispatch(self):
         sent = []
         eng = object.__new__(aa_engine.Engine)
@@ -493,6 +508,40 @@ class TestLoopbackE2E(unittest.TestCase):
             self.assertIn('TLS TLSv1.2', eng_log, eng_log)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_nothing_encrypted_before_auth_complete(self):
+        # A real phone drops an encrypted message that arrives before AUTH_COMPLETE, and every
+        # later record then fails with BAD_RECORD_MAC. Commands queued during the handshake
+        # (the engine's 3 s ping did this) must not reach it.
+        port = _free_port()
+        cert = os.path.join(CERT_DIR, 'hu_cert.pem')
+        key = os.path.join(CERT_DIR, 'hu_key.pem')
+        mock = subprocess.Popen(
+            ['python3', '-u', MOCK_PHONE, '--port', str(port), '--cert', cert, '--key', key,
+             '--video', os.devnull, '--seconds', '1'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        stream = None
+        try:
+            self.assertTrue(mock.stdout.readline().startswith('READY'))
+            stream = subprocess.Popen(
+                [HOST_STREAM, '--tcp', '127.0.0.1:%d' % port, '--cert', cert, '--key', key],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            stream.stdin.write('SEND 0 0 %d -\n' % W.PING_REQUEST)
+            stream.stdin.flush()
+            lines = []
+            while not lines or lines[-1] and not lines[-1].startswith('TLS '):
+                lines.append(stream.stdout.readline())
+            stream.stdin.write('SENDP 0 0 %d CAA=\n' % W.AUTH_COMPLETE)
+            stream.stdin.flush()
+            said = []
+            while not said or said[-1] not in ('AUTH_OK', ''):
+                said.append(mock.stdout.readline().strip())
+            self.assertEqual(said[-1], 'AUTH_OK', said)
+        finally:
+            for p in (stream, mock):
+                if p is not None:
+                    p.kill()
+                    p.communicate()
 
     def test_aaaudio_udp_audible_and_quiet(self):
         if not os.path.isfile(HOST_AUDIO):

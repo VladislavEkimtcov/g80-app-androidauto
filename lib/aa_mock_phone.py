@@ -206,7 +206,11 @@ def main():
     m.start_tls(ctx)
     m.handshake()
     print('TLS_OK', flush=True)
-    assert expect(0, W.AUTH_COMPLETE, require_plain=True) == b'\x08\x00'
+    # Like a real phone: AUTH_COMPLETE (plain) must be the first message after the handshake.
+    msg = m.recv(10.0)
+    if msg is None or msg[0] != 0 or msg[1] & W.F_ENC or msg[2] != struct.pack('>H', W.AUTH_COMPLETE) + b'\x08\x00':
+        raise RuntimeError('first message after TLS must be a plain AUTH_COMPLETE, got %r' % (msg,))
+    print('AUTH_OK', flush=True)
 
     # 20 KB fragmented SD request to exercise multi-frame TLS reassembly!
     sdreq = W.f_bytes(3, bytes(range(256)) * 80) + W.f_str(4, 'Mock Android') + W.f_str(5, 'G80Test')
