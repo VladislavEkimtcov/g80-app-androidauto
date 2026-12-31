@@ -138,6 +138,23 @@ class TestProto(unittest.TestCase):
             (W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(2, True)),
             (W.CH_VIDEO, W.VIDEO_FOCUS_INDICATION, W.enc_video_focus_indication(1, False))])
 
+    def test_goodbye_only_when_we_end_a_live_session(self):
+        class Live(object):
+            def poll(self):
+                return None
+        eng = object.__new__(aa_engine.Engine)
+        sent = []
+        eng._send_aa = lambda ch, mid, body=b'', **kw: sent.append((ch, mid, body))
+        eng.stream = Live()
+        for tls_ok, reason in ((False, ''), (True, 'unplugged'), (True, 'shutdown')):
+            eng.tls_ok, eng.end_reason = tls_ok, reason
+            eng._say_goodbye()
+        self.assertEqual(sent, [])
+        eng.tls_ok, eng.end_reason = True, ''
+        eng._say_goodbye()
+        eng._say_goodbye()
+        self.assertEqual(sent, [(W.CH_CONTROL, W.SHUTDOWN_REQUEST, W.enc_shutdown_request())])
+
     def test_engine_voice_hud_music_dispatch(self):
         sent = []
         eng = object.__new__(aa_engine.Engine)

@@ -573,6 +573,15 @@ class Engine(object):
             self.log('aastream start failed: %r' % (e,))
             self._stop_session('error', 'Could not start Android Auto transport.')
 
+    def _say_goodbye(self):
+        # We are ending a live session ourselves (Stop, quit): tell the phone before closing USB.
+        # Not when the phone or the cable ended it (end_reason is set then).
+        if not self.tls_ok or self.end_reason or self.stream is None or self.stream.poll() is not None:
+            return
+        self._send_aa(W.CH_CONTROL, W.SHUTDOWN_REQUEST, W.enc_shutdown_request())
+        self.tls_ok = False
+        time.sleep(0.3)
+
     def _stop_session(self, state_word='ended', detail=''):
         if not self.session_active and self.stream is None and self.viewer is None:
             return
@@ -583,6 +592,7 @@ class Engine(object):
             open(os.path.join(self.tmp, 'exit_request'), 'w').close()
         except OSError:
             pass
+        self._say_goodbye()
         self._stop_proc(self.stream, self.stream_in, 'QUIT\n', 3.0)
         self.stream = self.stream_in = self.stream_lines = None
         self._stop_proc(self.viewer, self.viewer_in, 'quit\n', 2.0)

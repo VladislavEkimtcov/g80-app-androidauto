@@ -306,6 +306,11 @@ def enc_ping_response(timestamp_us):
     return f_varint(1, timestamp_us)
 
 
+def enc_shutdown_request(reason=1):
+    # ShutdownRequest: field 1 = ShutdownReason (1=QUIT)
+    return f_varint(1, reason)
+
+
 def enc_shutdown_response():
     return b''
 
