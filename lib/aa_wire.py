@@ -443,9 +443,11 @@ def enc_service_discovery_response(
         mic_body = f_varint(1, 1) + f_msg(2, mcfg)
         out += wrap_ch(CH_MIC, 5, mic_body)
 
-    # Navigation status channel (descriptor field 8: NavigationChannel min_interval_ms=1, type=2=TURN_BY_TURN(1))
+    # Navigation status channel (descriptor field 8: NavigationChannel).
+    # Note: real Android Auto (Gearhead 18.2 on Pixel 3) rejects type=1 without image_options
+    # ("No image options set for image capable instrument cluster"); type=2 is turn-by-turn codes.
     if enable_nav:
-        nav_body = f_varint(1, 1000) + f_varint(2, 1)
+        nav_body = f_varint(1, 1000) + f_varint(2, 2)
         out += wrap_ch(CH_NAV, 8, nav_body)
 
     # Media playback info channel (descriptor field 9: empty MediaInfoChannel)

@@ -541,9 +541,14 @@ def run_view(outdir):
                 return False
         return True
 
+    def on_term(_sig, _frame):
+        st['want_quit'] = True
+
+    signal.signal(signal.SIGTERM, on_term)
+
     def tick():
         now = time.time()
-        if os.path.exists(os.path.join(tmp, 'exit_request')):
+        if st.get('want_quit') or os.path.exists(os.path.join(tmp, 'exit_request')):
             close_view('exit_request')
             return False
         s = read_kv(status_path)

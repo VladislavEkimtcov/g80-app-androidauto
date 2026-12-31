@@ -8,15 +8,21 @@ Wired Android Auto over USB for the Genesis G80 9.2" "Apps" launcher (`g80app/1`
 - **Audio mixer & mic (`lib/aaaudio`)**: mixes 48 kHz stereo media with 16 kHz mono speech/system prompts (ducked -14 dB, soft-knee volume), routes to `hw:0,1` (Jukebox `0x61`) or `plughw:0,0` (mixed prompt channel `0x00`), and captures cabin mic (`hw:1,0,3` stereo-left, 16 kHz mono) when requested.
 - **Control plane (`aa_app.py`, `aa_engine.py`, `aa_view.py`, `aa_service.py`, `lib/aa_wire.py`)**: zero-dependency Python 2.6/3 protobuf codec verified byte-for-byte against `oaa/*_pb2.py`, fullscreen 1280×720 viewer (`MixVideoDecoderH264` on the car; `ffdec_h264`/`ximagesink` with XShape click-through in the emulator), touch/drag/jog/D-pad/BACK/SEEK handling, boot auto-start service with battery guard, HUD turn-arrow relay (`aa_hud.py`, car-proven `0x115` frames), and media metadata (`aa_music.py`). Audio routing (`MUSIC=1`/`NAVI=1`) defaults off until real-car verification.
 
-## Verification status
+## Status (0.1.0 beta)
 
 - **Host (`./test.sh`)**: `py26_lint`, `symcheck` (`aastream` 332 KB, `aaaudio` 20 KB), Python 3 & 2.7 unit tests, and full TLS 1.2 loopback E2E (`ffmpeg`-clean H.264, 20 KB fragmented SD, touch/rotary/button, `aaaudio` UDP).
-- **Emulator (`g80emu` `G80_INSTANCE=10`)**: launched from the real **Apps** grid alongside CarPlay; completed TLS 1.2 (`TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384`), fragmented SD, channels 1–9, and live 1280×720 H.264 video in **1.6 s** over the CRC32-framed `ttyS3` serial bridge at **~4.5% CPU**; verified tap/drag pass-through (`XShape` `ShapeInput`), `push`/`back`, `MENU` park/settings, and clean `Stop Android Auto` teardown with zero stray processes. Verified `aaaudio` UDP `audible media`/`audible voice` on guest glibc 2.15.
-- **Pending**: real Android phone USB pass-through test (`--phone --full --android`) and on-car verification (EHCI usbfs bulk throughput, `MixVideoSink`, ALSA audio/mic).
+- **Emulator (`g80emu`, mock phone)**: launched from the real **Apps** grid alongside CarPlay; completed TLS 1.2, fragmented SD, channels 1–9, and live 1280×720 H.264 video in **1.6 s** over the CRC32-framed `ttyS3` serial bridge at **~4.5% CPU**; verified tap/drag pass-through (`XShape` `ShapeInput`), `push`/`back`, `MENU` park/settings, and clean `Stop Android Auto` teardown. Verified `aaaudio` UDP `audible media`/`audible voice` on guest glibc 2.15.
+- **Emulator (`g80emu`, real Google Pixel 3, Android 11, Gearhead 18.2)**: verified AOA 2.0 switch (`18d1:4ee7` → `18d1:2d01`), `VER 1 7`, `TLSv1.2 TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256`, service discovery, all 9 channels (`1..9`), and live 1280×720 H.264 Baseline video streaming (240 frames / 2.54 MB captured, decoded with `ffmpeg`).
+- **Open (2026-12-31)**: the packaged app has not yet shown a real phone's picture on the emulated screen. In one run with the Pixel 3 locked, the phone rejected an encrypted message right after service discovery (`BAD_RECORD_MAC`), and the reconnects timed out. Cause not known.
+- **Pending on-car verification**: real EHCI `usbfs` throughput and repeat-session behavior, `MixVideoDecoderH264 ! MixVideoSink`, ALSA audio/mic routing (`MUSIC=1`/`NAVI=1` default off until tested on car), headlight signal for `NIGHT_MODE=auto`, CAN-TP street names/ETA in `aa_hud.py`, and automatic Bluetooth pairing initiation.
 
 ## Certificate files
 
-Android phones require a head-unit TLS client certificate issued by "Google Automotive Link" (`hu_cert.pem` and `hu_key.pem`). Private keys are never committed to this repository (`.gitignore` excludes `certs/*.pem` and `data/certs/*.pem`). Supply them via `G80_AA_CERTS=/path/to/certs` at build time, or place them on the map card at `Documents/androidauto/certs/hu_cert.pem` and `hu_key.pem`.
+Android phones require a head-unit TLS client certificate issued by "Google Automotive Link" (`hu_cert.pem` and `hu_key.pem`). Private keys are never committed to this repository (`.gitignore` excludes `certs/*.pem` and `data/certs/*.pem`). Official release `.g80pkg` builds inject them at release time via CI secrets (`G80_AA_CERT_PEM`, `G80_AA_KEY_PEM`). For local builds, set `G80_AA_CERTS=/path/to/certs`, or place overrides on the map card at `Documents/androidauto/certs/hu_cert.pem` and `hu_key.pem`.
+
+## Install
+
+Install with the [G80 Apps installer](https://github.com/VladislavEkimtcov/g80-installer) onto your Genesis G80 navigation **SD card** (`media=sd`, requires G80 Apps `1.21.0` or later). The console USB port stays free for your Android phone.
 
 ## Build, test, and package
 
@@ -27,11 +33,12 @@ Android phones require a head-unit TLS client certificate issued by "Google Auto
 
 ## Testing with a real Android phone on `g80emu`
 
-1. Use the clean final SD card image `build/aa_card_final.img` (no `TCP_HOST` override, built with `g80-platform` core, CarPlay, and `androidauto-0.1.0.g80pkg`).
-2. Start the emulator with USB pass-through (`--phone` and root for `--full` so QEMU can claim the phone from macOS; see `g80-platform/docs/10_firmware_emulation_guide.md` §4.5):
+1. Build a test SD card image containing `g80-platform` core and `dist/androidauto-<version>.g80pkg` (no `TCP_HOST` override in `data/config.txt`).
+2. Start the emulator with USB pass-through (`--phone`; root is needed only if macOS holds a kernel driver for the phone — see `g80-platform/docs/10_firmware_emulation_guide.md` §4.5):
    ```bash
-   sudo G80_INSTANCE=10 g80-platform/emulator/g80emu run aa_e2e --phone --sd ~/g80/g80-app-androidauto/build/aa_card_final.img
+   G80_INSTANCE=10 g80-platform/emulator/g80emu run <overlay> --phone --sd <card.img>
    ```
+   On macOS, stop `adb` from claiming the phone (`adb kill-server && adb --one-device NONE start-server`).
 3. Open **Apps** → **Android Auto** (or let `AA_ON_PLUG=1` open it automatically), then plug in the unlocked Android phone and pass it through:
    ```bash
    G80_INSTANCE=10 g80-platform/emulator/g80emu phone plug --full --android
@@ -41,3 +48,7 @@ Android phones require a head-unit TLS client certificate issued by "Google Auto
 ## Configuration (`config.txt`)
 
 Copy [`config.txt`](config.txt) to `Documents/androidauto/config.txt` on the map card to override defaults (`DPI`, `VIDEO_RES`, `VIDEO_FPS`, `JOG`, `PARK`, `AUTO_FG`, `NIGHT_MODE`, `DRIVING_STATUS`, `HUD`, `HUD_METRIC`, `MUSIC`, `NAVI`, `NAVI_VOICE`, `NAVI_LEVEL`, `VOICE_LEVEL`, `VOICE_BTN`, `AA_ON_PLUG`, `EXTRA_VIDS`, `CONSOLE_PORT_ONLY`, `TCP_HOST`).
+
+## License
+
+MIT (see [`LICENSE`](LICENSE)). `aastream` statically links mbedTLS 3.6.8 LTS (Apache-2.0, local timezone-offset patch documented in [`third_party/mbedtls/G80_PATCH.md`](third_party/mbedtls/G80_PATCH.md)). Not affiliated with Genesis, Hyundai, Mobis, or Google.

@@ -96,7 +96,8 @@ class TestWireAgainstProtobuf(unittest.TestCase):
         self.assertEqual(by_id[W.CH_SYSTEM].av_channel.audio_type, 2)
         self.assertEqual(by_id[W.CH_MIC].av_input_channel.audio_config.sample_rate, 16000)
         self.assertEqual(by_id[W.CH_NAV].navigation_channel.minimum_interval_ms, 1000)
-        self.assertEqual(by_id[W.CH_NAV].navigation_channel.type, 1)
+        # Real Android Auto (Gearhead 18.2 on Pixel 3) treats type=1 as IMAGE and rejects it without image_options.
+        self.assertEqual(by_id[W.CH_NAV].navigation_channel.type, 2)
         self.assertEqual(by_id[W.CH_BLUETOOTH].bluetooth_channel.adapter_address, 'AA:BB:CC:DD:EE:FF')
         self.assertTrue(by_id[W.CH_MEDIA_INFO].HasField('media_info_channel'))
 

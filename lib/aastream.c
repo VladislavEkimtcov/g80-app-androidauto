@@ -575,10 +575,9 @@ static int tp_read(app_t *a, uint8_t *buf, size_t cap, int timeout_ms)
     return (int)n;
 }
 
-static int tp_write_raw(app_t *a, const uint8_t *buf, size_t len)
+static int tp_write_raw_locked(app_t *a, const uint8_t *buf, size_t len)
 {
     int rc = 0;
-    pthread_mutex_lock(&a->tx_mu);
     if (a->use_usb) {
         rc = aa_usb_write(&a->usb, buf, len, 5000);
     } else {
@@ -598,7 +597,6 @@ static int tp_write_raw(app_t *a, const uint8_t *buf, size_t len)
             off += (size_t)w;
         }
     }
-    pthread_mutex_unlock(&a->tx_mu);
     return rc;
 }
 
@@ -706,6 +704,11 @@ static int send_msg(app_t *a, uint8_t ch, uint16_t mid, const uint8_t *body, siz
     buf_t wire;
     memset(&wire, 0, sizeof(wire));
 
+    /* Hold tx_mu across encrypt + wire write so TLS record sequence numbers
+     * always arrive on the wire in strict order (prevents BAD_RECORD_MAC when
+     * cmd_reader_thr and AV_MEDIA_ACK / mic_thr send concurrently).
+     * Lock order is always tx_mu -> ssl_mu. */
+    pthread_mutex_lock(&a->tx_mu);
     pthread_mutex_lock(&a->ssl_mu);
     while (off < total || total == 0) {
         size_t chunk_len = total - off;
@@ -767,7 +770,8 @@ static int send_msg(app_t *a, uint8_t ch, uint16_t mid, const uint8_t *body, siz
 
     free(full);
     if (rc == 0 && wire.len > 0)
-        rc = tp_write_raw(a, wire.data, wire.len);
+        rc = tp_write_raw_locked(a, wire.data, wire.len);
+    pthread_mutex_unlock(&a->tx_mu);
     buf_free(&wire);
     return rc;
 }
@@ -922,11 +926,13 @@ static int run_handshake(app_t *a)
     int r;
 
     if (send_msg(a, CH_CONTROL, VERSION_REQUEST, ver_body, 4, 0, 1) < 0) {
+        say("ERR send_ver failed");
         g_end_reason = "unplugged";
         return -1;
     }
     r = recv_msg(a, 5000, &ch, &flags, &data, &dlen);
     if (r <= 0) {
+        say("ERR recv_ver r=%d", r);
         free(data);
         g_end_reason = (r == -2) ? "unplugged" : "need_replug";
         return -1;
@@ -966,6 +972,7 @@ static int run_handshake(app_t *a)
             int sr = send_msg(a, CH_CONTROL, SSL_HANDSHAKE, out_hs.data, out_hs.len, 0, 1);
             buf_free(&out_hs);
             if (sr < 0) {
+                say("ERR send_tls failed");
                 g_end_reason = "unplugged";
                 return -1;
             }
@@ -1636,6 +1643,7 @@ int main(int argc, char **argv)
         if (r == 0)
             continue;
         if (r < 0) {
+            say("ERR recv_msg r=%d", r);
             g_end_reason = (r == -2) ? "unplugged" : "error";
             free(data);
             break;

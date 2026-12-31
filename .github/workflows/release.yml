@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # dry run: the same build, tests and package, uploaded as a run artifact (no tag, no release)
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      G80_PLATFORM: ${{ github.workspace }}/g80-platform
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+
+      - name: Check tag matches VERSION
+        if: github.event_name == 'push'
+        run: |
+          tag="${GITHUB_REF_NAME:-${GITHUB_REF#refs/tags/}}"
+          expected="v$(tr -d '[:space:]' < VERSION)"
+          if [ "$tag" != "$expected" ]; then
+            echo "error: tag '$tag' does not match VERSION ('$expected')" >&2
+            exit 1
+          fi
+
+      - name: Stage head-unit TLS cert/key from secrets
+        env:
+          G80_AA_CERT_PEM: ${{ secrets.G80_AA_CERT_PEM }}
+          G80_AA_KEY_PEM: ${{ secrets.G80_AA_KEY_PEM }}
+        run: |
+          if [ -z "$G80_AA_CERT_PEM" ] || [ -z "$G80_AA_KEY_PEM" ]; then
+            echo "::error::G80_AA_CERT_PEM and G80_AA_KEY_PEM secrets must be set for release builds" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/aa_certs"
+          printf '%s\n' "$G80_AA_CERT_PEM" > "$RUNNER_TEMP/aa_certs/hu_cert.pem"
+          printf '%s\n' "$G80_AA_KEY_PEM" > "$RUNNER_TEMP/aa_certs/hu_key.pem"
+          chmod 600 "$RUNNER_TEMP/aa_certs/hu_key.pem"
+          echo "G80_AA_CERTS=$RUNNER_TEMP/aa_certs" >> "$GITHUB_ENV"
+
+      - name: Checkout g80-platform
+        uses: actions/checkout@v4
+        with:
+          repository: VladislavEkimtcov/g80-platform
+          path: g80-platform
+
+      - name: Install build dependencies
+        run: |
+          brew install llvm lld ffmpeg
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --break-system-packages pillow
+
+      - name: Cache sysroot debs
+        uses: actions/cache@v4
+        with:
+          path: g80-platform/tools/sysroot/build/debs
+          key: ${{ runner.os }}-sysroot-debs-${{ hashFiles('g80-platform/tools/sysroot/precise_i386.tsv') }}
+
+      - name: Build g80-platform
+        run: ./g80-platform/build.sh
+
+      - name: Run tests
+        run: ./test.sh
+
+      - name: Package
+        run: ./package.sh
+
+      - name: Verify certs bundled in release package
+        run: |
+          python3 -c "
+          import glob, sys, tarfile, zipfile
+          p = glob.glob('dist/*.g80pkg')[0]
+          names = zipfile.ZipFile(p).namelist() if zipfile.is_zipfile(p) else tarfile.open(p).getnames()
+          for want in ('payload/data/certs/hu_cert.pem', 'payload/data/certs/hu_key.pem'):
+              if want not in names:
+                  sys.exit('missing ' + want + ' in ' + p)
+          print('verified bundled certs in', p)
+          "
+
+      - name: Cleanup staged certs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/aa_certs"
+
+      - name: Upload package (dry run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: g80pkg
+          path: dist/*.g80pkg
+
+      - name: Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.g80pkg

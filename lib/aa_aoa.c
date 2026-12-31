@@ -385,7 +385,25 @@ int aa_usb_open_accessory(aa_usb_t *u, const aa_usb_opts_t *opts, char *errbuf, 
         }
         r = ctrl_in(pfd, AOA_GET_PROTOCOL, ver_buf, 2, 1000);
         if (r < 2) {
+            int ce = errno;
             close(pfd);
+            /* The phone may have switched into accessory mode mid-request (e.g. ENODEV/ESHUTDOWN). */
+            if (r < 0 && (ce == ENODEV || ce == ESHUTDOWN || ce == EPIPE)) {
+                int64_t rend = mono_ms() + 4000;
+                while (mono_ms() < rend && !(opts->stop_flag && *opts->stop_flag)) {
+                    int ifn = -1;
+                    uint8_t ein = 0, eout = 0;
+                    usleep(250000);
+                    n = scan_devices(devs, 32, opts->port_filter);
+                    for (i = 0; i < n; i++) {
+                        if (is_accessory(&devs[i]) &&
+                            parse_accessory_eps(devs[i].sysfs, &ifn, &ein, &eout) == 0) {
+                            acc = devs[i];
+                            goto got_acc_late;
+                        }
+                    }
+                }
+            }
             snprintf(errbuf, errlen, "device %04x:%04x did not answer AOA GET_PROTOCOL (%d)", ph->vid, ph->pid, r);
             return -1;
         }
@@ -433,6 +451,8 @@ got_acc:
         fprintf(stdout, "USB accessory %04x:%04x port=%s after=%.1fs\n",
                 acc.vid, acc.pid, acc.port, (mono_ms() - t0) / 1000.0);
         fflush(stdout);
+got_acc_late:
+        ;
     } else {
         snprintf(errbuf, errlen, "no Android phone found on USB");
         return -1;
@@ -442,16 +462,38 @@ got_acc:
         snprintf(errbuf, errlen, "accessory %04x:%04x has no bulk ff/ff/00 interface", acc.vid, acc.pid);
         return -1;
     }
-    acc_fd = open_dev_node(acc.busnum, acc.devnum);
-    if (acc_fd < 0) {
-        snprintf(errbuf, errlen, "cannot open accessory node (%s)", strerror(errno));
-        return -1;
-    }
-    if (ioctl(acc_fd, USBDEVFS_CLAIMINTERFACE, &u->ifnum) < 0) {
-        int e = errno;
-        close(acc_fd);
-        snprintf(errbuf, errlen, "cannot claim accessory interface %d (%s)", u->ifnum, strerror(e));
-        return -1;
+    {
+        /* Wait briefly for the kernel to finish SET_CONFIGURATION after re-enumeration. */
+        int64_t cend = mono_ms() + 3000;
+        int cfg = 0;
+        while (mono_ms() < cend && !(opts->stop_flag && *opts->stop_flag)) {
+            if (read_dec(acc.sysfs, "bConfigurationValue", &cfg) == 0 && cfg > 0)
+                break;
+            usleep(100000);
+        }
+        acc_fd = open_dev_node(acc.busnum, acc.devnum);
+        if (acc_fd < 0) {
+            snprintf(errbuf, errlen, "cannot open accessory node (%s)", strerror(errno));
+            return -1;
+        }
+        int last_err = 0;
+        int claimed_ok = 0;
+        while (mono_ms() < cend && !(opts->stop_flag && *opts->stop_flag)) {
+            if (ioctl(acc_fd, USBDEVFS_CLAIMINTERFACE, &u->ifnum) == 0) {
+                claimed_ok = 1;
+                break;
+            }
+            last_err = errno;
+            if (last_err != ENOENT && last_err != EBUSY && last_err != EAGAIN)
+                break;
+            usleep(100000);
+        }
+        if (!claimed_ok) {
+            close(acc_fd);
+            snprintf(errbuf, errlen, "cannot claim accessory interface %d (cfg=%d, %s)",
+                     u->ifnum, cfg, strerror(last_err));
+            return -1;
+        }
     }
 
     u->fd = acc_fd;
@@ -499,8 +541,11 @@ int aa_usb_read(aa_usb_t *u, uint8_t *buf, size_t cap, int timeout_ms)
         int rc = ioctl(u->fd, USBDEVFS_REAPURBNDELAY, &reaped);
         if (rc == 0 && reaped != NULL)
             goto got_urb;
-        if (rc < 0 && errno != EAGAIN && errno != EINTR)
+        if (rc < 0 && errno != EAGAIN && errno != EINTR) {
+            fprintf(stdout, "USB read_reap0 err=%d (%s)\n", errno, strerror(errno));
+            fflush(stdout);
             return -1;
+        }
     }
 
     pfd.fd = u->fd;
@@ -512,13 +557,20 @@ int aa_usb_read(aa_usb_t *u, uint8_t *buf, size_t cap, int timeout_ms)
     if (pr < 0) {
         if (errno == EINTR)
             return 0;
+        fprintf(stdout, "USB read_poll err=%d (%s)\n", errno, strerror(errno));
+        fflush(stdout);
         return -1;
     }
-    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        fprintf(stdout, "USB read_poll revents=0x%x\n", pfd.revents);
+        fflush(stdout);
         return -1;
+    }
     if (ioctl(u->fd, USBDEVFS_REAPURBNDELAY, &reaped) < 0 || reaped == NULL) {
         if (errno == EAGAIN || errno == EINTR)
             return 0;
+        fprintf(stdout, "USB read_reap err=%d (%s)\n", errno, strerror(errno));
+        fflush(stdout);
         return -1;
     }
 
@@ -535,18 +587,27 @@ got_urb:
         size_t copy = (size_t)got < cap ? (size_t)got : cap;
         memcpy(buf, u->urb_buf[idx], copy);
         if (!u->closing && (status == 0 || status == -EAGAIN)) {
-            if (submit_urb(u, idx) < 0)
+            if (submit_urb(u, idx) < 0) {
+                fprintf(stdout, "USB resubmit_after_data err=%d (%s)\n", errno, strerror(errno));
+                fflush(stdout);
                 return -1;
+            }
         }
         return (int)copy;
     }
     if (u->closing)
         return -1;
     if (status == -ENODEV || status == -ESHUTDOWN || status == -EPIPE ||
-        status == -EPROTO || status == -EILSEQ || status == -ECONNRESET || status == -ENOENT)
+        status == -EPROTO || status == -EILSEQ || status == -ECONNRESET || status == -ENOENT) {
+        fprintf(stdout, "USB urb_fatal idx=%d status=%d (%s)\n", idx, status, strerror(-status));
+        fflush(stdout);
         return -1;
-    if (submit_urb(u, idx) < 0)
+    }
+    if (submit_urb(u, idx) < 0) {
+        fprintf(stdout, "USB resubmit err=%d (%s)\n", errno, strerror(errno));
+        fflush(stdout);
         return -1;
+    }
     return 0;
 }
 
@@ -569,8 +630,12 @@ int aa_usb_write(aa_usb_t *u, const uint8_t *buf, size_t len, int timeout_ms)
         do {
             n = ioctl(u->fd, USBDEVFS_BULK, &b);
         } while (n < 0 && errno == EINTR && !u->closing);
-        if (n <= 0)
+        if (n <= 0) {
+            fprintf(stdout, "USB write_err ep=0x%02x len=%u rc=%d err=%d (%s)\n",
+                    b.ep, b.len, n, errno, strerror(errno));
+            fflush(stdout);
             return -1;
+        }
         off += (size_t)n;
     }
     return 0;
