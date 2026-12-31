@@ -1,0 +1,72 @@
+# Android Auto defaults (copied to build/androidauto/data/config.txt).
+# Override on the map card at Documents/androidauto/config.txt.
+# Every key is whitelisted in aa_proto.py; unknown keys are ignored.
+
+# Startup and decoder pre-warm (car MIX hardware decoder; skipped in emulator)
+PREWARM=1
+PREWARM_SECS=4
+PREWARM_PICS=5
+PREWARM_SETTLE=1
+PLUG_SETTLE=2
+
+# Video and input
+# DECODER: auto | mix | vaapi | ffdec | avdec
+DECODER=auto
+VIDEO_MAP=scale
+# DPI told to the phone (larger = bigger UI elements; 140-200 typical on 9.2" 1280x720)
+DPI=140
+# VIDEO_RES: 1=800x480, 2=1280x720, 3=1920x1080
+VIDEO_RES=2
+# VIDEO_FPS: 1=60, 2=30
+VIDEO_FPS=2
+# JOG: knob (rotary + D-pad + BACK -> phone when live) | none (BACK parks)
+JOG=knob
+# Keep decoder alive in the rear-display half when minimized (car-proven by CarPlay)
+PARK=1
+# Jump to front when video starts after a plug-in (never overrides a manual minimize)
+AUTO_FG=1
+
+# Native data plane (aastream)
+NATIVE_QUEUE=4
+NATIVE_AUD=1
+# Extra USB vendor IDs (comma-separated hex, e.g. 1234,abcd) beyond built-in Android makers
+EXTRA_VIDS=
+# 1 = console USB port only (1-1, or hub behind it); 0 = accept phone on any port
+CONSOLE_PORT_ONLY=1
+# 1 = announce Media Playback Info channel for song metadata; 0 = omit if a phone misbehaves
+MEDIA_INFO=1
+# 1 = automatically retry once if the USB cable briefly disconnects
+RIDE_OUT=1
+
+# Night mode: auto (follow MICOM/clock fallback) | on | off
+NIGHT_MODE=auto
+# Driving status: 0 = unrestricted (allow typing/scrolling), 1 = no video, 31 = fully restricted
+DRIVING_STATUS=0
+
+# HUD / cluster turn-by-turn relay (reuses CarPlay's car-proven 0x115/0x123/0x506 frames)
+HUD=1
+HUD_METRIC=0
+
+# Audio relay (off until proven on a car with an Android phone)
+MUSIC=0
+MUSIC_HOLD=15
+MUSIC_DEV=hw:0,1
+NAVI=0
+NAVI_VOICE=1
+NAVI_LEVEL=0
+VOICE_LEVEL=0
+
+# Assistant on held voice button (press stays car's voice command)
+VOICE_BTN=1
+VOICE_HOLD_MS=500
+
+# Boot service (bin/androidauto-service)
+AA_ON_PLUG=1
+WARM_AT_BOOT=1
+
+# Emulator / bench test mode: connect aastream to TCP host:port instead of USB (e.g. 10.0.2.2:5277)
+TCP_HOST=
+
+# Diagnostics
+REPORT=0
+LOG_SECS=600
