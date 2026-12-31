@@ -47,11 +47,11 @@ DRIVING_STATUS=0
 HUD=1
 HUD_METRIC=0
 
-# Audio relay (off until proven on a car with an Android phone)
-MUSIC=0
+# Audio relay (on: the phone sends its sound over USB; not yet proven on a car)
+MUSIC=1
 MUSIC_HOLD=15
 MUSIC_DEV=hw:0,1
-NAVI=0
+NAVI=1
 NAVI_VOICE=1
 NAVI_LEVEL=0
 VOICE_LEVEL=0

@@ -4,8 +4,8 @@
  "menu_items":[
    {"id":"hud-clear","label":"Clear navi arrow"},
    {"id":"on-plug","label":"Auto-start on plug: On","stay":true},
-   {"id":"music","label":"Enable audio relay: Off","stay":true},
-   {"id":"navi","label":"Directions over radio: Off","stay":true},
+   {"id":"music","label":"Enable audio relay: On","stay":true},
+   {"id":"navi","label":"Directions over radio: On","stay":true},
    {"id":"voice-btn","label":"Assistant on voice: On","stay":true},
    {"id":"night","label":"Night mode: Auto","stay":true}
  ],
