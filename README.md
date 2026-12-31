@@ -2,6 +2,11 @@
 
 Wired Android Auto over USB for the Genesis G80 9.2" "Apps" launcher (`g80app/1`, [spec 81](docs/81_android_auto.md)). Uses the map SD card only (`media=sd`): the console USB port stays free for the Android phone.
 
+Emulator screenshots with a real Pixel 3 (the map is hidden):
+
+![Android Auto in the Apps grid](docs/screenshots/apps.png)
+![Android Auto running](docs/screenshots/running.png)
+
 ## Architecture
 
 - **Native TLS 1.2 & data plane (`lib/aastream`)**: cross-compiled for `i686-linux-gnu` (glibc 2.15) with static **mbedTLS 3.6 LTS** (Apache-2.0). The head unit's OpenSSL 1.0.0c only speaks TLS 1.0, which Android phones reject; `aastream` brings TLS 1.2 (including Extended Master Secret, RSA-PSS, `ECDHE-RSA-AES128-GCM-SHA256`, `CHACHA20-POLY1305`, `x25519`, `secp256r1`, `secp384r1`). It talks AOA 2.0 directly over Linux `usbfs` with pipelined bulk-IN URBs (no `libusb` needed), resets the USB device on exit (a new session still needs a replug, see Known limits), reassembles fragmented per-frame TLS records, handles H.264 buffering/AUD/`SIGUSR1` IDR restarts straight to a FIFO, and forwards PCM audio channels over loopback UDP.
