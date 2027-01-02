@@ -1,6 +1,8 @@
 # g80-app-androidauto (Beta)
 
-Wired Android Auto over USB for the Genesis G80 9.2" "Apps" launcher (`g80app/1`, [spec 81](docs/81_android_auto.md)). Uses the map SD card only (`media=sd`): the console USB port stays free for the Android phone.
+**100% native, no-dongle wired Android Auto** directly on the Genesis / G80 9.2" factory head unit and USB port (`g80app/1`, [spec 81](docs/81_android_auto.md)). No external adapter box or dash teardown required. Uses the map SD card only (`media=sd`): the console USB port stays free directly for the Android phone.
+
+Install in minutes with the [G80 Apps Installer](https://github.com/VladislavEkimtcov/g80-installer) — **manually** using the native macOS/Windows app, or **agentically** with its scriptable Python CLI (`python3 -m g80installer install ... androidauto --yes`).
 
 > **Beta release — bug reports welcome!** This app works in the emulator with a real phone, and audio is on by default, but it has not yet been tested end-to-end on every car and phone. If you hit a bug, crash, audio issue, or connection problem, please [open an issue](https://github.com/VladislavEkimtcov/g80-app-androidauto/issues) with your car year/trim, phone model, Android version, what happened, and any logs from the card.
 
