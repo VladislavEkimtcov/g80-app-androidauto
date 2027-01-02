@@ -20,7 +20,7 @@ PYTHONPATH="$G80_PLATFORM/g80card" python3 -m g80card pack-app \
     --media sd \
     --cars DH.USA.SOP.10.031 \
     --requires-core 1.21.0 \
-    --description "Wired Android Auto over USB for the Genesis G80." \
+    --description "Wired Android Auto over USB for the Genesis G80 (Beta). Please report bugs on GitHub Issues." \
     --maintainer "Vladislav Ekimtcov"
 
 PYTHONPATH="$G80_PLATFORM/g80card" python3 -m g80card check "$OUT"

@@ -1,6 +1,8 @@
-# g80-app-androidauto
+# g80-app-androidauto (Beta)
 
 Wired Android Auto over USB for the Genesis G80 9.2" "Apps" launcher (`g80app/1`, [spec 81](docs/81_android_auto.md)). Uses the map SD card only (`media=sd`): the console USB port stays free for the Android phone.
+
+> **Beta release — bug reports welcome!** This app works in the emulator with a real phone, and audio is on by default, but it has not yet been tested end-to-end on every car and phone. If you hit a bug, crash, audio issue, or connection problem, please [open an issue](https://github.com/VladislavEkimtcov/g80-app-androidauto/issues) with your car year/trim, phone model, Android version, what happened, and any logs from the card.
 
 Emulator screenshots with a real Pixel 3 (the map is hidden):
 
@@ -13,9 +15,9 @@ Emulator screenshots with a real Pixel 3 (the map is hidden):
 - **Audio mixer & mic (`lib/aaaudio`)**: mixes 48 kHz stereo media with 16 kHz mono speech/system prompts (ducked -14 dB, soft-knee volume), routes to `hw:0,1` (Jukebox `0x61`) or `plughw:0,0` (mixed prompt channel `0x00`), and captures cabin mic (`hw:1,0,3` stereo-left, 16 kHz mono) when requested.
 - **Control plane (`aa_app.py`, `aa_engine.py`, `aa_view.py`, `aa_service.py`, `lib/aa_wire.py`)**: zero-dependency Python 2.6/3 protobuf codec verified byte-for-byte against `oaa/*_pb2.py`, fullscreen 1280×720 viewer (`MixVideoDecoderH264` on the car; `ffdec_h264`/`ximagesink` with XShape click-through in the emulator), touch/drag/jog/D-pad/BACK/SEEK handling, boot auto-start service with battery guard, HUD turn-arrow relay (`aa_hud.py`, car-proven `0x115` frames), and media metadata (`aa_music.py`). Audio routing (`MUSIC=1`/`NAVI=1`) is on by default since 0.1.1; not yet verified on a car.
 
-## Status (0.1.1 beta)
+## Status (0.1.2 beta)
 
-Please report any problem in [Issues](https://github.com/VladislavEkimtcov/g80-app-androidauto/issues).
+Please report bugs and problems in [GitHub Issues](https://github.com/VladislavEkimtcov/g80-app-androidauto/issues). Include your car year/trim, phone model, Android version, steps to reproduce, and any logs from the card (`Documents/androidauto/`).
 
 - **Host (`./test.sh`)**: `py26_lint`, `symcheck` (`aastream` 332 KB, `aaaudio` 20 KB), Python 3 & 2.7 unit tests, and full TLS 1.2 loopback E2E (`ffmpeg`-clean H.264, 20 KB fragmented SD, touch/rotary/button, `aaaudio` UDP).
 - **Emulator (`g80emu`, mock phone)**: launched from the real **Apps** grid alongside CarPlay; completed TLS 1.2, fragmented SD, channels 1–9, and live 1280×720 H.264 video in **1.6 s** over the CRC32-framed `ttyS3` serial bridge at **~4.5% CPU**; verified tap/drag pass-through (`XShape` `ShapeInput`), `push`/`back`, `MENU` park/settings, and clean `Stop Android Auto` teardown. Verified `aaaudio` UDP `audible media`/`audible voice` on guest glibc 2.15.

@@ -1,4 +1,4 @@
-{"id":"androidauto","name":"Android Auto","version":1,"exec":"bin/androidauto","icon":"data/icon.png",
+{"id":"androidauto","name":"Android Auto (Beta)","version":1,"exec":"bin/androidauto","icon":"data/icon.png",
  "protocol":"g80app/1","resident":true,"fullscreen":true,"close_label":"Stop Android Auto",
  "menu_item":{"id":"hud-clear","label":"Clear navi arrow"},
  "menu_items":[
